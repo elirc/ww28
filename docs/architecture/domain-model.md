@@ -52,3 +52,33 @@ erDiagram
 - Schema/model: no table; it is stateless by design
 - Primary business logic: `src/lib/security/signedUrls.ts` and `src/services/accessService.ts`
 - Why it exists: grants time-limited download access without persisting another table for each token.
+
+## Status machines as implemented
+
+`StoredFile.status` (`schema.prisma:31-36`):
+
+- `UPLOADING` — set at creation (`fileService.ts:76`).
+- `READY` — set only by `completeUpload` (`uploadService.ts:151-153`).
+- `DELETED` — set by `deleteFile` from either `UPLOADING` or `READY` (`fileService.ts:111-114`).
+- `FAILED` — declared in the schema and styled in `src/components/shared/StatusBadge.tsx:7`, but no
+  code path ever sets it.
+
+`UploadSession.status` (`schema.prisma:38-43`):
+
+- `OPEN` — set at creation (`fileService.ts:85`) with `expiresAt` one hour ahead (`:86`).
+- `COMPLETED` — set by `completeUpload` (`uploadService.ts:154-161`).
+- `ABORTED`, `EXPIRED` — declared but never written. Expiry is enforced only by comparing
+  `expiresAt` with the clock (`uploadService.ts:181-183`).
+
+## Invariants and where they live
+
+| Invariant | Enforced by | Notes |
+|---|---|---|
+| One chunk row per `(file, partNumber)` | `fileRepository.ts:125-155` (match-then-update) | Schema: `@@unique([fileId, partNumber])` at `schema.prisma:118` |
+| One upload session per `(tenant, idempotencyKey)` | `fileService.ts:49-61` | Schema: `@@unique([tenantId, idempotencyKey])` at `:138` |
+| `usageBytes` = sum of `READY` file sizes | `uploadService.ts:163`, `fileService.ts:116-121` | Clamped at 0 by `tenantRepository.ts:37`, which would hide drift |
+| `READY` file's chunk sizes sum to `sizeBytes` | Checked once at `uploadService.ts:141` | Not re-checked afterwards; see the race in `astraupskill/06-SOLUTIONS-AND-REVIEW.md` |
+
+**Exercise — Goal:** find dead states. **Check:** search `src/` for `"FAILED"`, `"EXPIRED"` and
+`"ABORTED"`; outside `src/types/storage.ts` you should find only the badge style at
+`StatusBadge.tsx:7`.

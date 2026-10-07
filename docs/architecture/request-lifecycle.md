@@ -43,3 +43,44 @@ Request: Reject a viewer trying to create an upload
 5. `src/lib/http/apiErrors.ts` — the thrown `AuthorizationError` carries status `403`.
 6. `src/lib/http/routeContext.ts` — `handleRouteError()` converts the error into a JSON response.
 7. Returns `403` with `{ error: "FORBIDDEN", message: "Your tenant role cannot upload files" }`
+
+## Line references for the flows above
+
+| Step | Location |
+|---|---|
+| List route | `src/app/api/files/route.ts:18-26` |
+| Initiate route | `src/app/api/files/route.ts:28-37` |
+| Idempotent replay branch | `src/services/fileService.ts:49-61` |
+| Quota pre-check | `src/services/fileService.ts:63-65` |
+| Part route | `src/app/api/uploads/[sessionId]/parts/route.ts:18-35` |
+| Range / status guards | `src/services/uploadService.ts:51-59` |
+| Retry delete + write + upsert | `src/services/uploadService.ts:62-88` |
+| Complete route | `src/app/api/uploads/[sessionId]/complete/route.ts:18-35` |
+| Signed URL route | `src/app/api/files/[fileId]/signed-url/route.ts:18-35` |
+| Download decision tree | `src/services/accessService.ts:69-96` |
+| Replica failover | `src/lib/storage/localReplicaStorage.ts:58-72` |
+
+## Correction to the download flow
+
+Step 2 of "Download a file with a signed URL" says `downloadFile` checks visibility, session or
+token. The precise order (`accessService.ts:75-96`) is: if a `signature` query parameter is present
+it is the **only** check — a bad or expired token returns 404 even for a `PUBLIC` file or a caller
+with a valid session. Visibility is consulted only when no signature is sent.
+
+Also note the order in the "Upload one part" flow: the service validates the part range and file
+status (`uploadService.ts:53-59`) **before** decoding base64 (line 61), and the chunk lookup
+(line 62) comes after decoding.
+
+## Error mapping
+
+`handleRouteError` (`routeContext.ts:29-32`) maps `AppError` subclasses to their `statusCode` and
+everything else to 500 with a generic message (`apiErrors.ts:65-71`). Two consequences:
+
+- `request.json()` on a malformed body throws a `SyntaxError`, which becomes a 500, not a 400
+  (`routeContext.ts:13-15` does no wrapping).
+- `StorageError` (500, `apiErrors.ts:48-52`) from a missing replica reports its message, which
+  includes the chunk id, to the client.
+
+**Exercise — Goal:** predict an error code. **Check:** for `POST /api/files` with body `not json`
+and valid alice headers, you should predict status 500 and body
+`{ "error": "INTERNAL_SERVER_ERROR", "message": "Unexpected server error" }`.

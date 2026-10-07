@@ -160,3 +160,28 @@
 - `src/app/api/files/route.ts` — verify it only does session/validation/delegation.
 - `tests/data-isolation.test.ts` — verify it truly proves tenant scoping rather than merely happy-path behavior.
 - Strong-reviewer flag: a junior reviewer might accept docs that summarize architecture abstractly without naming actual functions and file paths.
+
+### Later change — close the lower bound on part numbers
+- Purpose in one sentence: reject `partNumber < 1` inside `UploadService.uploadPart`, not only at the route.
+- Files: `src/services/uploadService.ts:53` (before-state in `astraupskill/snapshots/src/services/uploadService.ts`), `tests/runtime-upload-bounds.test.mjs`.
+- Reviewer focus: the guard runs before any storage or metadata side effect; the new test file is not covered by `npm test`.
+
+## Retrospective: what the four decisions left open, with locations
+
+- **Decision 1 (metadata vs blobs).** The "cross-system consistency needs care" con is visible in
+  code: retry deletes blobs before rewriting them (`uploadService.ts:69-72`), deletes swallow
+  filesystem errors (`localReplicaStorage.ts:75-78`), and nothing reconciles orphaned blobs after a
+  restart wipes the in-memory metadata.
+- **Decision 2 (stateless HMAC).** Tenant binding was done (`accessService.ts:81-87`); revocation and
+  key rotation were not, and the default secret is a literal (`container.ts:56`).
+- **Decision 3 (quota at completion).** The predicted "temporary overcommit" is real: initiation checks
+  `usageBytes + sizeBytes` (`fileService.ts:63`) without counting other open sessions, so many
+  sessions can each pass the pre-check. Completion re-checks (`uploadService.ts:147`), so the final
+  usage never exceeds quota — the cost is uploads that fail only after all bytes were sent.
+- **Decision 4 (no-install hybrid).** `zod` (`package.json:18`) and `@prisma/client` are declared but
+  never imported; the schema's `BigInt` columns do not match the `number` types in
+  `src/types/storage.ts`.
+
+**Exercise — Goal:** practise writing a decision record. **Check:** write a fifth "Major Decision"
+entry for "who cleans up abandoned uploads", with at least three options. Ground at least one con in
+a line of this codebase (for example, no code ever writes `EXPIRED`).

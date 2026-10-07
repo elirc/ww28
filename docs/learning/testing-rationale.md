@@ -25,3 +25,38 @@ A more thorough production suite would add duplicate-part retries, expired uploa
 This test matters because the repository scope is the real safety net in a multi-tenant system. The test proves that after an Acme file is uploaded and completed, `src/services/fileService.ts` cannot retrieve it for a Globex session because `src/repositories/fileRepository.ts` `findByIdAndTenant()` is correctly scoped.
 
 A more thorough production suite would add route-level tests for anonymous downloads of `PUBLIC` files, rejection of private downloads across tenants, and negative tests around the unscoped `findById()` path in `src/services/accessService.ts`.
+
+## Fifth file: `tests/runtime-upload-bounds.test.mjs`
+
+This VM-loader lab (five cases) pins the lower-bound fix in `UploadService.uploadPart`
+(`src/services/uploadService.ts:53`). It is described in `astraupskill/`. It is not matched by the
+`npm test` glob `tests/*.test.ts` (`package.json:10`), so it only runs when invoked explicitly with
+`node --experimental-vm-modules --test tests/runtime-upload-bounds.test.mjs`.
+
+## What each existing test actually pins, precisely
+
+| Test | Line | What would make it fail | What it cannot notice |
+|---|---|---|---|
+| viewer cannot initiate | `tests/auth-permissions.test.ts:12-27` | `requireCanUpload` removed from `fileService.ts:44` or rank table changed | A route that skips the service; member/admin/owner behaviour |
+| impossible part counts | `tests/validation-boundary.test.ts:9-24` | Cross-field rule at `fileSchemas.ts:64` removed | The `sizeBytes: 1` hole in that same rule (any part count accepted) |
+| missing parts | `tests/state-transition.test.ts:30-40` | Count check at `uploadService.ts:126` removed | Contiguity, size and quota checks (lines 130-149) — one missing part fails the count first |
+| tenant-scoped lookup | `tests/data-isolation.test.ts:41-48` | Tenant filter removed from `fileRepository.ts:57` | The download path, which uses unscoped `findById` and returns 403, not 404 |
+
+Two structural caveats apply to all four: sessions are hand-built objects (`tests/helpers.ts:22-38`),
+so `resolveSessionFromHeaders` is never exercised; and no test touches `accessService.ts`, so
+signed-token verification (`signedUrls.ts:29-59`) has zero coverage.
+
+## Highest-value tests to add next
+
+1. **Signed URL tamper and expiry.** Create a token, flip one character of the body segment, and
+   assert `downloadFile` throws `NotFoundError` (`accessService.ts:86`). **Check:** a 404 with
+   message "Signed URL is invalid or expired".
+2. **Replica failover.** Complete an upload, delete the replica-A file for part 1 from the temp
+   storage root, download. **Check:** the returned buffer equals the original bytes, proving
+   `localReplicaStorage.ts:62-63` fell back to replica B.
+3. **Delete releases quota.** Complete an 11-byte upload, then `deleteFile`. **Check:**
+   `app.db.tenants.get("tenant_acme").usageBytes` goes 0 -> 11 -> 0.
+4. **Idempotent replay.** Call `initiateUpload` twice with the same key. **Check:** the second result
+   has `reused: true` and the same `file.id`; `app.db.files.size` grew by one, not two.
+5. **Expired session.** Mutate `app.db.uploadSessions.get(id).expiresAt` to the past, then upload a
+   part. **Check:** `ConflictError` "Upload session has expired".

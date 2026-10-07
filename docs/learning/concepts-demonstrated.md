@@ -54,3 +54,25 @@ Risk if wrong: Expired or tampered URLs keep working and private files leak.
 Where to look: `src/services/fileService.ts` — `initiateUpload()` consults `findByIdempotencyKey()` before creating a new upload session.
 Also see: `src/repositories/uploadSessionRepository.ts` for how idempotency keys are stored per tenant.
 Risk if wrong: Client retries create duplicate uploads and duplicate quota charges.
+Gap in this implementation: the replay branch (`fileService.ts:54-61`) does not compare the new
+request body with the original, so a reused key with a different `sizeBytes` silently returns the
+old file.
+
+## Where each concept is demonstrated well, and where it is only partly demonstrated
+
+| Concept | Strongest line | Partial or missing |
+|---|---|---|
+| Service layer | `uploadService.ts:103-171` keeps the whole `READY` gate in one method | `deleteFile` leaves the upload session `OPEN` (`fileService.ts:111-114`) |
+| Validation boundary | Cross-field rule at `fileSchemas.ts:64` | Same rule skips `sizeBytes === 1`; no upper bounds on sizes or counts |
+| Auth/session flow | Role from membership, `session.ts:63` | Identity itself is an unauthenticated header |
+| Status transitions | `UPLOADING -> READY` only at `uploadService.ts:151` | `FAILED`, `EXPIRED`, `ABORTED` never written |
+| Redundant storage | Two writes at `localReplicaStorage.ts:47-48`, failover at `:58-72` | Both replicas share one root directory and disk; checksum stored (`:53`) but never verified |
+| Signed URL design | Tenant + file + expiry inside the signed body (`accessService.ts:48-55`) | No revocation; token travels in the query string |
+| Quota accounting | Charge at completion, `uploadService.ts:163` | Pre-check at initiation ignores other in-flight uploads (`fileService.ts:63`) |
+
+## Exercise
+
+**Goal:** Turn a concept into a test idea.
+**Check:** Pick any row's "Partial or missing" cell and write a one-paragraph test plan whose final
+assertion reads a concrete value — for example `app.db.uploadSessions.get(id).status === "OPEN"`
+after `deleteFile` on an `UPLOADING` file.

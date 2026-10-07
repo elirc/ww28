@@ -55,3 +55,24 @@
 - What it calls: Prisma generator and datasource only
 - What would break or become insecure if this file were wrong: Repository assumptions about uniqueness, cascade behavior, and state relationships would drift from production persistence.
 - What a junior engineer would likely miswrite here: Model file chunks without a uniqueness constraint on `(fileId, partNumber)`.
+- Caveat: nothing in the runtime reads this file; it is a target design (see its header comment at lines 1-3).
+
+## Load-bearing lines (quick index)
+
+| File | Line(s) | Why it is load-bearing |
+|---|---|---|
+| `src/lib/auth/session.ts` | 63 | Role comes from the membership row, not a header |
+| `src/lib/auth/permissions.ts` | 14-19 | The whole role ladder; reordering silently changes every guard |
+| `src/repositories/fileRepository.ts` | 57, 102-103 | Tenant filter on single reads; tenant filter and sort for chunks (download reassembly depends on the sort, as `accessService.ts:107-108` warns) |
+| `src/services/uploadService.ts` | 53, 57, 126-143 | Range, status, completeness and size gates before `READY` |
+| `src/services/accessService.ts` | 75-96 | The only place that decides whether bytes leave the system |
+| `src/lib/security/signedUrls.ts` | 45-48, 54 | Constant-time compare with a length pre-check; expiry inside the signed body |
+| `src/server/container.ts` | 56 | Default signing secret is a string literal |
+
+## Exercise
+
+**Goal:** Feel what "load-bearing" means.
+**Check:** For each row above, describe in one sentence the concrete wrong behaviour if that line
+were deleted. For example, removing the sort at `fileRepository.ts:103` would not change any test
+result today (the `Map` keeps insertion order and parts are usually uploaded in order), but a
+part 2 uploaded before part 1 would make line 131 throw at completion.

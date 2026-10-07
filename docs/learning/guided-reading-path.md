@@ -71,3 +71,33 @@
 **What to look for:** The path from upload creation to a rejected metadata lookup from another tenant.
 **What to trace:** Calls `src/services/fileService.ts` and `src/services/uploadService.ts`, which in turn rely on scoped repository methods.
 **What a junior would likely miss:** Isolation bugs often show up in metadata reads before they show up in byte access.
+
+## Checkpoints for the path
+
+Use these after the matching step. Each Check is something you can confirm by reading code.
+
+- **After Step 1.** **Goal:** know where state lives. **Check:** you can say why
+  `tests/helpers.ts:9-12` passes its own `storageRoot` and `signedUrlSecret` instead of using the
+  defaults at `container.ts:55-56`.
+- **After Step 2.** **Goal:** understand 401 vs 403. **Check:** you can explain, using the comment at
+  `session.ts:73-74`, why a user with no membership in `x-tenant-id` gets 401 rather than 403.
+- **After Step 3.** **Goal:** read the role ladder. **Check:** you can state whether bob (acme
+  `TENANT_ADMIN`) can delete a file alice uploaded (yes: `permissions.ts:48`) and whether a
+  `TENANT_MEMBER` can (no, unless they own it: `:44-46`).
+- **After Step 6.** **Goal:** see the async gap. **Check:** you can point to the two `await`s in
+  `uploadPart` (lines 69 and 72) and explain why `file.status` read at line 46 may be stale by line 79.
+- **After Step 8.** **Goal:** read the download decision tree. **Check:** you can predict the result
+  for a `PUBLIC` file requested with an expired `signature` (404 from `accessService.ts:86`, because
+  the signature branch at line 75 runs before the visibility branch at line 88).
+- **After Step 9.** **Goal:** see why the length check exists. **Check:** you can explain why
+  `signedUrls.ts:46` compares lengths before calling `timingSafeEqual` (which throws on unequal
+  lengths).
+
+## Optional Step 13 — `tests/runtime-upload-bounds.test.mjs` and `tests/helpers/load-typescript.mjs`
+
+**Why read this:** It shows a second testing style — loading the real service source into a `vm`
+context and injecting call-recording doubles.
+**What to look for:** The `calls` array in the fixture (lines 9-23) and the empty-array assertion
+for invalid part numbers (line 34).
+**What a junior would likely miss:** `npm test` does not run this file (`package.json:10` globs
+`*.test.ts`).
